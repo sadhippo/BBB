@@ -27,6 +27,7 @@ public class Game1 : Game
     // Pause system
     private bool _isPaused = false;
     private KeyboardState _previousKeyboardState;
+    private MouseState _previousMouseState;
     
     // Virtual resolution system
     private RenderTarget2D _renderTarget;
@@ -132,7 +133,10 @@ public class Game1 : Game
         _combatManager.LoadEnemyTextures(_flyingEnemyTexture, _robotBossTexture);
         
         // Initialize UI manager
-        _uiManager = new UIManager(_player, _combatManager, _pixelTexture, _defaultFont, _largeFont, _gameStateManager);
+        _uiManager = new UIManager(_pixelTexture, _defaultFont, _largeFont, _player, _gameStateManager, _combatManager, _destinationRectangle);
+        
+        // Show main menu on startup
+        _uiManager.ShowMainMenu();
         
         // Initialize win zone (positioned on top of the green square in upper right)
         // Green square is at grid positions (gridWidth-5 to gridWidth, 0 to 3)
@@ -148,6 +152,7 @@ public class Game1 : Game
     protected override void Update(GameTime gameTime)
     {
         var keyboardState = Keyboard.GetState();
+        var mouseState = Mouse.GetState();
         
         if (GamePad.GetState(PlayerIndex.One).Buttons.Back == ButtonState.Pressed || keyboardState.IsKeyDown(Keys.Escape))
             Exit();
@@ -158,7 +163,7 @@ public class Game1 : Game
         // Handle game restart (R key is handled by GameStateManager for game over state)
         
         // Update UI Manager (handles pause, stats screen, etc.)
-        _uiManager.Update(gameTime);
+        _uiManager.Update(gameTime, mouseState, _previousMouseState);
         
         // Check if game should be paused (when UI screens are open, game is over, victory, or in main menu)
         _isPaused = _uiManager.IsScreenOpen() || _gameStateManager.IsGameOver || _gameStateManager.IsVictory || _gameStateManager.IsMainMenu;
@@ -235,7 +240,7 @@ public class Game1 : Game
             }
             
             // Level type switching hotkeys (for testing)
-            if (keyboardState.IsKeyDown(Keys.L) && !_previousKeyboardState.IsKeyDown(Keys.L))
+            if (keyboardState.IsKeyDown(Keys.F2) && !_previousKeyboardState.IsKeyDown(Keys.F2))
             {
                 // Cycle through level types
                 var levelTypes = Enum.GetValues<LevelType>();
@@ -258,7 +263,7 @@ public class Game1 : Game
             }
             
             // Generate random level hotkey (for testing)
-            if (keyboardState.IsKeyDown(Keys.R) && !_previousKeyboardState.IsKeyDown(Keys.R))
+            if (keyboardState.IsKeyDown(Keys.F1) && !_previousKeyboardState.IsKeyDown(Keys.F1))
             {
                 _bubbleWorld.GenerateRandomLevel(_gameStateManager.CurrentRound);
                 
@@ -299,18 +304,21 @@ public class Game1 : Game
                 {
                     System.Console.WriteLine("Player reached win zone!");
                     _gameStateManager.TriggerVictory();
+                    _uiManager.ShowVictory();
                 }
             }
             
             // Check for player death (backup check in case combat manager doesn't catch it)
-            if (_player.Stats.IsDead())
+            if (_player.Stats.Health <= 0)
             {
                 _gameStateManager.TriggerGameOver();
+                _uiManager.ShowGameOver();
             }
         }
 
         // Store previous keyboard state
         _previousKeyboardState = keyboardState;
+        _previousMouseState = mouseState;
 
         base.Update(gameTime);
     }
@@ -398,8 +406,9 @@ public class Game1 : Game
         Vector2 startPosition = new Vector2(80, 624);
         _player.ResetForNextLevel(startPosition);
         
-        // Generate new level (use random level type based on round)
-        _bubbleWorld.GenerateRandomLevel(_gameStateManager.CurrentRound);
+        // Generate new random level
+        _bubbleWorld.GenerateRandomLevel();
+        System.Console.WriteLine($"Generated random level: {_bubbleWorld.GetCurrentLevelType()}");
         
         // Reset combat manager for new round (clear enemies and projectiles, update scaling)
         _combatManager.ResetForNewRound();
@@ -407,7 +416,7 @@ public class Game1 : Game
         // Continue playing (don't reset round counter)
         _gameStateManager.ContinuePlaying();
         
-        // Close any open UI screens
+        // Close any open UI screens (including victory screen)
         _uiManager.CloseAllScreens();
         
         // Reset win zone
@@ -445,8 +454,8 @@ public class Game1 : Game
         // Return to main menu (lose all progress)
         _gameStateManager.ReturnToMenu();
         
-        // Close any open UI screens
-        _uiManager.CloseAllScreens();
+        // Show main menu
+        _uiManager.ShowMainMenu();
         
         System.Console.WriteLine("Returned to main menu");
     }

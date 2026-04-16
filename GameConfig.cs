@@ -92,5 +92,34 @@ namespace BBB
                 _ => new Vector2(-SpawnBounds.MARGIN, random.Next(0, VIRTUAL_HEIGHT)) // Left
             };
         }
+
+        public static class PlayerConfig
+        {
+            // Movement constants
+            public const float GRAVITY = 1000f;
+            public const float MAX_FALL_SPEED = 600f;
+            public const float COYOTE_TIME_DURATION = 0.2f;
+
+            // Collision box (slightly smaller than sprite for better feel)
+            public const int COLLISION_WIDTH = 28;
+            public const int COLLISION_HEIGHT = 30;
+            public const int COLLISION_OFFSET_X = 2;
+            public const int COLLISION_OFFSET_Y = 2;
+
+            // Crouching collision box (shorter height)
+            public const int CROUCH_COLLISION_HEIGHT = 18;
+            public const int CROUCH_COLLISION_OFFSET_Y = 14;
+
+            // Visual feedback
+            public const float DESTRUCTION_FLASH_DURATION = 0.2f;
+            public const float MELEE_FLASH_DURATION = 0.15f;
+
+            // Invulnerability
+            public const float INVULNERABILITY_DURATION = 1.0f;
+
+            // Melee Attack
+            public const float MELEE_ATTACK_RANGE = 40f; // Range to reach adjacent bubbles
+            public const float MELEE_ATTACK_CONE_DOT = 0.5f; // 0.5 corresponds to 60 degrees either side
+        }
     }
 }

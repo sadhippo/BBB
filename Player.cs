@@ -4,6 +4,7 @@ using Microsoft.Xna.Framework.Input;
 using System;
 using System.Collections.Generic;
 using BBB.ItemSystem;
+using BBB.PlayerStates;
 
 namespace BBB
 {
@@ -12,9 +13,24 @@ namespace BBB
         private Texture2D _spriteSheet;
         private Vector2 _position;
         private Vector2 _velocity;
-        private bool _isJumping;
-        private bool _isOnGround;
-        private bool _isCrouching;
+        
+        // FSM
+        public PlayerStateMachine StateMachine { get; private set; }
+        public PlayerIdleState IdleState { get; private set; }
+        public PlayerRunState RunState { get; private set; }
+        public PlayerJumpState JumpState { get; private set; }
+        public PlayerFallState FallState { get; private set; }
+        public PlayerCrouchState CrouchState { get; private set; }
+
+        // Exposed properties for FSM
+        public Vector2 Velocity { get { return _velocity; } set { _velocity = value; } }
+        public bool IsOnGround { get; private set; }
+        public bool FacingRight { get { return _facingRight; } set { _facingRight = value; } }
+        
+        // Input state for FSM
+        public KeyboardState CurrentKeyboardState { get; private set; }
+        public KeyboardState PreviousKeyboardState { get; private set; }
+
         private float _coyoteTime;
         private int _currentJumps; // Track number of jumps used
         
@@ -49,42 +65,27 @@ namespace BBB
         public Weapon CurrentWeapon { get; private set; }
         private CombatManager _combatManager;
         
-        // Movement constants
-        private const float GRAVITY = 1000f;
-        private const float MAX_FALL_SPEED = 600f;
-        private const float COYOTE_TIME_DURATION = 0.2f;
+        // Movement constants moved to GameConfig.PlayerConfig
         
         // Death zone is now handled by GameConfig
         
-        // Collision box (slightly smaller than sprite for better feel)
-        private const int COLLISION_WIDTH = 28;
-        private const int COLLISION_HEIGHT = 30;
-        private const int COLLISION_OFFSET_X = 2;
-        private const int COLLISION_OFFSET_Y = 2;
-        
-        // Crouching collision box (shorter height)
-        private const int CROUCH_COLLISION_HEIGHT = 18;
-        private const int CROUCH_COLLISION_OFFSET_Y = 14;
+        // Collision box constants moved to GameConfig.PlayerConfig
         
         // Bubble destruction system (simpler than unstuck)
         private float _destructionFlashTimer = 0f;
-        private const float DESTRUCTION_FLASH_DURATION = 0.2f;
         
         // Melee attack visual feedback
         private float _meleeFlashTimer = 0f;
-        private const float MELEE_FLASH_DURATION = 0.15f;
         
         // Invulnerability system
         private float _invulnerabilityTimer = 0f;
-        private const float INVULNERABILITY_DURATION = 1.0f; // 1 second of invulnerability
         public bool IsInvulnerable => _invulnerabilityTimer > 0f;
         
         public Player(Vector2 startPosition)
         {
             _position = startPosition;
             _velocity = Vector2.Zero;
-            _isOnGround = false;
-            _isCrouching = false;
+            IsOnGround = false;
             _coyoteTime = 0;
             _currentJumps = 0;
             
@@ -102,6 +103,16 @@ namespace BBB
             
             // Initialize weapon system
             CurrentWeapon = new PebbleBlaster();
+            
+            // Initialize FSM
+            StateMachine = new PlayerStateMachine();
+            IdleState = new PlayerIdleState(this, StateMachine);
+            RunState = new PlayerRunState(this, StateMachine);
+            JumpState = new PlayerJumpState(this, StateMachine);
+            FallState = new PlayerFallState(this, StateMachine);
+            CrouchState = new PlayerCrouchState(this, StateMachine);
+            
+            StateMachine.Initialize(IdleState);
             
             // Fill initial ammo queue
             RefillAmmo();
@@ -123,54 +134,22 @@ namespace BBB
             var mouseState = Mouse.GetState();
             float deltaTime = (float)gameTime.ElapsedGameTime.TotalSeconds;
             
-            // Handle crouching
-            _isCrouching = keyboardState.IsKeyDown(Keys.LeftControl) || keyboardState.IsKeyDown(Keys.RightControl);
+            // Update exposed keyboard state for FSM
+            PreviousKeyboardState = _previousKeyboardState;
+            CurrentKeyboardState = keyboardState;
             
-            // Handle horizontal movement using stats
-            _velocity.X = 0;
-            if (keyboardState.IsKeyDown(Keys.A) || keyboardState.IsKeyDown(Keys.Left))
+            // Handle input via FSM
+            if (canProcessInput && !mouseClickConsumed)
             {
-                float moveSpeed = _isCrouching ? Stats.MoveSpeed * 0.5f : Stats.MoveSpeed; // Slower when crouching
-                _velocity.X = -moveSpeed;
-                _facingRight = false;
-            }
-            if (keyboardState.IsKeyDown(Keys.D) || keyboardState.IsKeyDown(Keys.Right))
-            {
-                float moveSpeed = _isCrouching ? Stats.MoveSpeed * 0.5f : Stats.MoveSpeed; // Slower when crouching
-                _velocity.X = moveSpeed;
-                _facingRight = true;
+                StateMachine.HandleInput();
             }
             
-            // Apply gravity
-            _velocity.Y += GRAVITY * deltaTime;
-            if (_velocity.Y > MAX_FALL_SPEED)
-                _velocity.Y = MAX_FALL_SPEED;
+            // Update FSM (physics, transitions)
+            StateMachine.Update(gameTime);
             
             // Update coyote time
             if (_coyoteTime > 0)
                 _coyoteTime -= deltaTime;
-            
-            // Handle jumping with multi-jump support
-            bool jumpPressed = (keyboardState.IsKeyDown(Keys.W) || keyboardState.IsKeyDown(Keys.Up) || keyboardState.IsKeyDown(Keys.Space)) &&
-                              (!_previousKeyboardState.IsKeyDown(Keys.W) && !_previousKeyboardState.IsKeyDown(Keys.Up) && !_previousKeyboardState.IsKeyDown(Keys.Space));
-            
-            if (jumpPressed && !_isCrouching) // Can't jump while crouching
-            {
-                // Can jump if on ground, during coyote time, or have jumps remaining
-                if (_isOnGround || _coyoteTime > 0)
-                {
-                    _velocity.Y = -Stats.GetEffectiveJumpSpeed();
-                    _isJumping = true;
-                    _isOnGround = false;
-                    _coyoteTime = 0;
-                    _currentJumps = 1;
-                }
-                else if (_currentJumps < Stats.MaxJumps)
-                {
-                    _velocity.Y = -Stats.GetEffectiveJumpSpeed();
-                    _currentJumps++;
-                }
-            }
             
             // Store old position
             Vector2 oldPosition = _position;
@@ -191,8 +170,7 @@ namespace BBB
                 {
                     _position.Y = oldPosition.Y;
                     _velocity.Y = 0;
-                    _isOnGround = true;
-                    _isJumping = false;
+                    IsOnGround = true;
                     _coyoteTime = 0;
                     _currentJumps = 0; // Reset jump count when landing
                 }
@@ -205,11 +183,11 @@ namespace BBB
             else
             {
                 // Not colliding, check if we just left the ground
-                if (_isOnGround)
+                if (IsOnGround)
                 {
-                    _coyoteTime = COYOTE_TIME_DURATION;
+                    _coyoteTime = GameConfig.PlayerConfig.COYOTE_TIME_DURATION;
                 }
-                _isOnGround = false;
+                IsOnGround = false;
             }
             
             // Update invulnerability timer
@@ -226,39 +204,85 @@ namespace BBB
             // Handle bubble destruction system
             HandleBubbleDestruction(bubbleWorld, deltaTime);
             
+            // Check for fall death
+            if (CheckFallDeath())
+            {
+                // Kill player instantly
+                Stats.Health = 0;
+                System.Console.WriteLine("Player fell into the abyss!");
+            }
+            
             // Update weapon
             if (CurrentWeapon != null)
             {
                 CurrentWeapon.Update(gameTime);
             }
             
-            // Only process shooting input when allowed (game is playing and no UI is blocking)
+            // Handle weapon shooting (auto-fire towards cursor)
             if (canProcessInput && !mouseClickConsumed)
             {
-                // Handle weapon shooting (cursor-based, replaces auto-shooter)
                 HandleWeaponShooting(mouseState, virtualBounds);
                 
                 // Handle bubble shooting (left click)
                 HandleShooting(mouseState, bubbleWorld, virtualBounds);
+                
+                // Handle melee attack (F key)
+                HandleMeleeAttack(keyboardState, mouseState, bubbleWorld, virtualBounds);
+                
+                // Handle reload (R key)
+                HandleReload(keyboardState);
             }
-            
-            // Handle melee attack (F key)
-            HandleMeleeAttack(keyboardState, bubbleWorld);
-            
-            // Check for fall death
-            if (CheckFallDeath())
-            {
-                // Kill the player
-                Stats.Health = 0;
-                System.Console.WriteLine("Player fell into the abyss!");
-            }
-            
-            // Update animation
-            UpdateAnimation(deltaTime);
             
             // Store previous input states
             _previousKeyboardState = keyboardState;
             _previousMouseState = mouseState;
+        }
+
+        // Helper methods for FSM
+        public void ApplyGravity(GameTime gameTime)
+        {
+            float deltaTime = (float)gameTime.ElapsedGameTime.TotalSeconds;
+            _velocity.Y += GameConfig.PlayerConfig.GRAVITY * deltaTime;
+            if (_velocity.Y > GameConfig.PlayerConfig.MAX_FALL_SPEED)
+                _velocity.Y = GameConfig.PlayerConfig.MAX_FALL_SPEED;
+        }
+
+        public bool TryJump()
+        {
+            if (IsOnGround || _coyoteTime > 0)
+            {
+                _velocity.Y = -Stats.GetEffectiveJumpSpeed();
+                IsOnGround = false;
+                _coyoteTime = 0;
+                _currentJumps = 1;
+                return true;
+            }
+            else if (_currentJumps < Stats.MaxJumps)
+            {
+                _velocity.Y = -Stats.GetEffectiveJumpSpeed();
+                _currentJumps++;
+                return true;
+            }
+            return false;
+        }
+
+        public bool CanDoubleJump()
+        {
+            return _currentJumps < Stats.MaxJumps;
+        }
+
+        public void DoDoubleJump()
+        {
+            if (_currentJumps < Stats.MaxJumps)
+            {
+                _velocity.Y = -Stats.GetEffectiveJumpSpeed();
+                _currentJumps++;
+            }
+        }
+
+        public bool CanCoyoteJump()
+        {
+            return _coyoteTime > 0;
         }
         
         private void HandleBubbleDestruction(BubbleWorld bubbleWorld, float deltaTime)
@@ -289,7 +313,7 @@ namespace BBB
             // Visual feedback when bubbles are destroyed
             if (destroyedAnyBubbles)
             {
-                _destructionFlashTimer = DESTRUCTION_FLASH_DURATION;
+                _destructionFlashTimer = GameConfig.PlayerConfig.DESTRUCTION_FLASH_DURATION;
             }
             
             // Update flash timers
@@ -328,29 +352,29 @@ namespace BBB
         
         public Rectangle GetCollisionBounds()
         {
-            if (_isCrouching)
+            if (IsCrouching)
             {
                 return new Rectangle(
-                    (int)(_position.X + COLLISION_OFFSET_X),
-                    (int)(_position.Y + CROUCH_COLLISION_OFFSET_Y),
-                    COLLISION_WIDTH,
-                    CROUCH_COLLISION_HEIGHT
+                    (int)(_position.X + GameConfig.PlayerConfig.COLLISION_OFFSET_X),
+                    (int)(_position.Y + GameConfig.PlayerConfig.CROUCH_COLLISION_OFFSET_Y),
+                    GameConfig.PlayerConfig.COLLISION_WIDTH,
+                    GameConfig.PlayerConfig.CROUCH_COLLISION_HEIGHT
                 );
             }
             else
             {
                 return new Rectangle(
-                    (int)(_position.X + COLLISION_OFFSET_X),
-                    (int)(_position.Y + COLLISION_OFFSET_Y),
-                    COLLISION_WIDTH,
-                    COLLISION_HEIGHT
+                    (int)(_position.X + GameConfig.PlayerConfig.COLLISION_OFFSET_X),
+                    (int)(_position.Y + GameConfig.PlayerConfig.COLLISION_OFFSET_Y),
+                    GameConfig.PlayerConfig.COLLISION_WIDTH,
+                    GameConfig.PlayerConfig.COLLISION_HEIGHT
                 );
             }
         }
         
         public void TriggerInvulnerability()
         {
-            _invulnerabilityTimer = INVULNERABILITY_DURATION;
+            _invulnerabilityTimer = GameConfig.PlayerConfig.INVULNERABILITY_DURATION;
         }
         
         private void UpdateAnimation(float deltaTime)
@@ -362,11 +386,11 @@ namespace BBB
                 _animationTimer = 0;
                 
                 // Choose frame based on state
-                if (_isCrouching)
+                if (IsCrouching)
                 {
                     _currentFrame = 3; // Use frame 3 for crouching (you can adjust this)
                 }
-                else if (_isJumping || !_isOnGround)
+                else if (IsJumping || !IsOnGround)
                 {
                     _currentFrame = 1; // Jump frame at (1,0)
                 }
@@ -414,13 +438,13 @@ namespace BBB
                 else if (_destructionFlashTimer > 0)
                 {
                     // Flash between white and yellow to indicate bubble destruction
-                    float flashIntensity = _destructionFlashTimer / DESTRUCTION_FLASH_DURATION;
+                    float flashIntensity = _destructionFlashTimer / GameConfig.PlayerConfig.DESTRUCTION_FLASH_DURATION;
                     drawColor = Color.Lerp(Color.White, Color.Yellow, (float)Math.Sin(_destructionFlashTimer * 15) * 0.5f + 0.5f);
                 }
                 else if (_meleeFlashTimer > 0)
                 {
                     // Flash between white and orange to indicate melee attack
-                    float flashIntensity = _meleeFlashTimer / MELEE_FLASH_DURATION;
+                    float flashIntensity = _meleeFlashTimer / GameConfig.PlayerConfig.MELEE_FLASH_DURATION;
                     drawColor = Color.Lerp(Color.White, Color.Orange, (float)Math.Sin(_meleeFlashTimer * 20) * 0.5f + 0.5f);
                 }
                 
@@ -539,37 +563,76 @@ namespace BBB
             }
         }
         
-        private void HandleMeleeAttack(KeyboardState keyboardState, BubbleWorld bubbleWorld)
+        private void HandleMeleeAttack(KeyboardState keyboardState, MouseState mouseState, BubbleWorld bubbleWorld, Rectangle? virtualBounds)
         {
             // F key for melee attack
             if (keyboardState.IsKeyDown(Keys.F) && !_previousKeyboardState.IsKeyDown(Keys.F))
             {
-                // Calculate position in front of player
-                Vector2 attackOffset = _facingRight ? new Vector2(40, 0) : new Vector2(-40, 0);
-                Vector2 attackPosition = _position + attackOffset;
+                // Get mouse position in world space
+                Vector2 mousePos = ConvertMouseToVirtual(mouseState, virtualBounds);
+                Vector2 playerCenter = _position + new Vector2(16, 16); // Center of player
+                Vector2 aimDir = mousePos - playerCenter;
                 
-                // Check for bubbles at attack position
+                if (aimDir != Vector2.Zero)
+                    aimDir.Normalize();
+                else
+                    aimDir = _facingRight ? Vector2.UnitX : -Vector2.UnitX;
+
+                float attackRange = GameConfig.PlayerConfig.MELEE_ATTACK_RANGE;
+                float bestScore = float.MinValue;
+                Bubble bestBubble = null;
+
                 var allBubbles = bubbleWorld.GetAllBubbles();
                 foreach (var bubble in allBubbles)
                 {
-                    if (bubble.IsFalling) continue; // Don't attack falling bubbles
+                    if (bubble.IsFalling) continue;
+
+                    Vector2 toBubble = bubble.Position - playerCenter;
+                    float distSq = toBubble.LengthSquared();
                     
-                    // Check if bubble is within melee range
-                    float distance = Vector2.Distance(attackPosition, bubble.Position);
-                    if (distance <= 35f) // Melee range
+                    // Must be within range
+                    if (distSq > attackRange * attackRange) continue;
+
+                    Vector2 dirToBubble = Vector2.Normalize(toBubble);
+                    float dot = Vector2.Dot(aimDir, dirToBubble);
+                    
+                    // Must be generally in front (cone check)
+                    if (dot > GameConfig.PlayerConfig.MELEE_ATTACK_CONE_DOT)
                     {
-                        // Destroy the bubble
-                        if (bubbleWorld.DestroyBubbleAt(bubble.GridPosition))
+                        // Score based on distance (closer is better)
+                        // We prioritize the closest bubble that is in the aim cone
+                        float score = -distSq; 
+                        
+                        if (score > bestScore)
                         {
-                            System.Console.WriteLine($"Melee attack destroyed bubble at ({bubble.GridPosition.X}, {bubble.GridPosition.Y})");
-                            _meleeFlashTimer = MELEE_FLASH_DURATION; // Visual feedback
-                            break; // Only destroy one bubble per attack
+                            bestScore = score;
+                            bestBubble = bubble;
                         }
+                    }
+                }
+
+                if (bestBubble != null)
+                {
+                    // Destroy the bubble
+                    if (bubbleWorld.DestroyBubbleAt(bestBubble.GridPosition))
+                    {
+                        System.Console.WriteLine($"Melee attack destroyed bubble at ({bestBubble.GridPosition.X}, {bestBubble.GridPosition.Y})");
+                        _meleeFlashTimer = GameConfig.PlayerConfig.MELEE_FLASH_DURATION; // Visual feedback
                     }
                 }
             }
         }
         
+        private void HandleReload(KeyboardState keyboardState)
+        {
+            // R key for reload
+            if (keyboardState.IsKeyDown(Keys.R) && !_previousKeyboardState.IsKeyDown(Keys.R))
+            {
+                RefillAmmo();
+                System.Console.WriteLine("Reloaded bubble clip!");
+            }
+        }
+
         private bool CheckFallDeath()
         {
             // Check if player has fallen below the death zone
@@ -602,9 +665,7 @@ namespace BBB
         {
             _position = startPosition;
             _velocity = Vector2.Zero;
-            _isJumping = false;
-            _isOnGround = false;
-            _isCrouching = false;
+            IsOnGround = false;
             _coyoteTime = 0;
             _currentJumps = 0;
             _facingRight = true;
@@ -626,6 +687,9 @@ namespace BBB
             
             // Reset bubble gun
             RefillAmmo();
+            
+            // Reset FSM
+            StateMachine.Initialize(IdleState);
         }
         
         // Reset player for next level (preserve progression)
@@ -633,9 +697,7 @@ namespace BBB
         {
             _position = startPosition;
             _velocity = Vector2.Zero;
-            _isJumping = false;
-            _isOnGround = false;
-            _isCrouching = false;
+            IsOnGround = false;
             _coyoteTime = 0;
             _currentJumps = 0;
             _facingRight = true;
@@ -660,13 +722,16 @@ namespace BBB
             
             // Reset bubble gun
             RefillAmmo();
+            
+            // Reset FSM
+            StateMachine.Initialize(IdleState);
         }
         
         public Vector2 Position => _position;
-        public bool IsJumping => _isJumping;
-        public bool IsOnGround => _isOnGround;
-        public bool IsCrouching => _isCrouching;
-        public bool FacingRight => _facingRight;
+        public bool IsJumping => StateMachine.CurrentState == JumpState;
+        // IsOnGround is now a property
+        public bool IsCrouching => StateMachine.CurrentState == CrouchState;
+        // FacingRight is now a property
         public BubbleColor CurrentBubbleColor => _currentBubbleColor;
         public int AmmoCount => _bubbleQueue.Count;
         public Queue<BubbleColor> BubbleQueue => _bubbleQueue;

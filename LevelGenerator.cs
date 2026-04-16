@@ -628,17 +628,23 @@ namespace BBB
         {
             if (px < 0 || px >= gridWidth || py < 0 || py >= gridHeight) return;
             
-            // Place anchor first
-            Vector2 anchorPos = gridToWorldPosition(px, py);
-            grid[px, py] = new Bubble(anchorPos, BubbleColor.Anchor, new Point(px, py), true);
+            // Place anchor first (only if spot is empty)
+            if (grid[px, py] == null)
+            {
+                Vector2 anchorPos = gridToWorldPosition(px, py);
+                grid[px, py] = new Bubble(anchorPos, BubbleColor.Anchor, new Point(px, py), true);
+            }
             
-            // Add bubbles around anchor
+            // Add bubbles around anchor (only in empty spots)
             int width = _random.Next(2, 5);
             for (int x = 1; x < width && px + x < gridWidth; x++)
             {
-                BubbleColor color = (BubbleColor)_random.Next(0, 5); // 0-4 (Red to Purple, excluding Anchor)
-                Vector2 worldPos = gridToWorldPosition(px + x, py);
-                grid[px + x, py] = new Bubble(worldPos, color, new Point(px + x, py));
+                if (grid[px + x, py] == null)
+                {
+                    BubbleColor color = (BubbleColor)_random.Next(0, 5); // 0-4 (Red to Purple, excluding Anchor)
+                    Vector2 worldPos = gridToWorldPosition(px + x, py);
+                    grid[px + x, py] = new Bubble(worldPos, color, new Point(px + x, py));
+                }
             }
         }
         

@@ -49,6 +49,15 @@ namespace BBB
         // Currency system
         public int Coins { get; set; } = 0;
         
+        // Shop item effects (permanent until game over)
+        public float GoldMultiplier { get; set; } = 1.0f; // Gold Gloves: +15% = 1.15
+        public float XPMultiplier { get; set; } = 1.0f; // Blue Crystal: +15% = 1.15
+        public float HealthRegen { get; set; } = 0f; // Health Pack: +5 HP/sec
+        public int ShieldCharges { get; set; } = 0; // Shield: absorb one hit
+        public bool HasFreezeRay { get; set; } = false; // Freeze Ray: slow enemies
+        public bool HasBoomerang { get; set; } = false; // Boomerang: projectiles return
+        public float FallSpeedMultiplier { get; set; } = 1.0f; // Feather: 0.5 = 50% slower
+        
         // Upgrade costs (for future upgrade system)
         public int SpeedUpgradeCost { get; set; } = 10;
         public int JumpUpgradeCost { get; set; } = 15;
@@ -170,6 +179,9 @@ namespace BBB
             HealthUpgradeCost = 20;
             ArmorUpgradeCost = 25;
             ProjectileUpgradeCost = 30;
+            
+            // Reset shop items
+            ResetShopItems();
         }
         
         // Reset only what should be reset between levels (preserve progression)
@@ -180,6 +192,9 @@ namespace BBB
             
             // Keep: XP, Level, Coins, all upgrades, all stats
             // This method intentionally keeps most data for progression
+            
+            // Debug output to verify stats are preserved
+            System.Console.WriteLine($"Stats after reset - MaxJumps: {MaxJumps}, JumpHeight: {JumpHeight}, ProjectileCount: {ProjectileCount}, FireRate: {FireRate}, DamageMultiplier: {DamageMultiplier}");
         }
         
         // Heal player
@@ -199,7 +214,9 @@ namespace BBB
         // XP and Leveling methods
         public bool GainXP(int amount)
         {
-            XP += amount;
+            // Apply shop item multiplier (Blue Crystal)
+            int adjustedAmount = (int)(amount * XPMultiplier);
+            XP += adjustedAmount;
             
             // Check for level up
             while (XP >= XPToNextLevel)
@@ -256,6 +273,7 @@ namespace BBB
                 case UpgradeType.ProjectileCount:
                     // Remove the cap - allow unlimited projectiles
                     ProjectileCount++;
+                    System.Console.WriteLine($"ProjectileCount upgraded to: {ProjectileCount}");
                     break;
                     
                 case UpgradeType.JumpHeight:
@@ -266,10 +284,12 @@ namespace BBB
                     if (MaxJumps < 3) // Cap at triple jump
                     {
                         MaxJumps++;
+                        System.Console.WriteLine($"MaxJumps upgraded to: {MaxJumps}");
                     }
                     else
                     {
                         JumpHeight += 0.3f; // If maxed, increase jump power instead
+                        System.Console.WriteLine($"MaxJumps already at 3, increased JumpHeight to: {JumpHeight}");
                     }
                     break;
                     
@@ -277,19 +297,23 @@ namespace BBB
                     if (FireRate < 8.0f)
                     {
                         FireRate += 0.5f;
+                        System.Console.WriteLine($"FireRate upgraded to: {FireRate}");
                     }
                     else
                     {
                         ProjectileDamage += 5f; // If maxed, increase damage instead
+                        System.Console.WriteLine($"FireRate maxed, ProjectileDamage upgraded to: {ProjectileDamage}");
                     }
                     break;
                     
                 case UpgradeType.Damage:
                     DamageMultiplier += 0.25f; // +25% damage
+                    System.Console.WriteLine($"DamageMultiplier upgraded to: {DamageMultiplier}");
                     break;
                     
                 case UpgradeType.ProjectileSpeed:
                     ProjectileSpeedMultiplier += 0.2f; // +20% projectile speed
+                    System.Console.WriteLine($"ProjectileSpeedMultiplier upgraded to: {ProjectileSpeedMultiplier}");
                     break;
             }
         }
@@ -318,7 +342,9 @@ namespace BBB
         // Coin methods
         public void GainCoins(int amount)
         {
-            Coins += amount;
+            // Apply shop item multiplier (Gold Gloves)
+            int adjustedAmount = (int)(amount * GoldMultiplier);
+            Coins += adjustedAmount;
         }
         
         public bool SpendCoins(int amount)
@@ -329,6 +355,18 @@ namespace BBB
                 return true;
             }
             return false;
+        }
+        
+        // Reset shop items (called on game over/victory)
+        public void ResetShopItems()
+        {
+            GoldMultiplier = 1.0f;
+            XPMultiplier = 1.0f;
+            HealthRegen = 0f;
+            ShieldCharges = 0;
+            HasFreezeRay = false;
+            HasBoomerang = false;
+            FallSpeedMultiplier = 1.0f;
         }
     }
 }

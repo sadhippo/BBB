@@ -17,6 +17,7 @@ namespace BBB
         private Texture2D bubbleTilesheet;
         private Texture2D backgroundTexture;
         private LevelType currentLevelType;
+        private bool _needsStructuralCheck; // Flag to request a structural check next update
         
         public BubbleWorld(int width, int height, Vector2 offset)
         {
@@ -440,8 +441,20 @@ namespace BBB
             // Check for structural integrity after bubbles are removed
             if (anyBubblesRemoved)
             {
-                CheckForFallingBubbles();
+                RequestStructuralCheck();
             }
+            
+            // Perform structural check if requested
+            if (_needsStructuralCheck)
+            {
+                CheckForFallingBubbles();
+                _needsStructuralCheck = false;
+            }
+        }
+        
+        public void RequestStructuralCheck()
+        {
+            _needsStructuralCheck = true;
         }
         
         private void UpdateProjectiles(GameTime gameTime)
@@ -633,6 +646,7 @@ namespace BBB
                 }
                 
                 grid[gridPosition.X, gridPosition.Y] = null;
+                RequestStructuralCheck(); // Ensure falling logic runs
                 return true;
             }
             return false;
